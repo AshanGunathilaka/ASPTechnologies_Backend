@@ -15,6 +15,7 @@ import Warning from "../../models/admin/Warning.js";
 import Order from "../../models/shop/Order.js";
 import { getShopOverview } from "../../controllers/shop/shopDashboardController.js";
 import Bill from "../../models/admin/Bill.js";
+import BillPayment from "../../models/admin/BillPayment.js";
 
 const router = express.Router();
 
@@ -64,7 +65,17 @@ router.get("/bills/:id", shopProtect, async (req, res) => {
       shop: req.shop._id,
     }).lean();
     if (!bill) return res.status(404).json({ message: "Bill not found" });
-    res.json(bill);
+
+    // Attach payment history for this bill (read-only for shop)
+    const payments = await BillPayment.find({
+      shop: req.shop._id,
+      billId: bill._id,
+    })
+      .sort({ date: -1 })
+      .select("date amount method chequeNumber note")
+      .lean();
+
+    res.json({ ...bill, payments });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
