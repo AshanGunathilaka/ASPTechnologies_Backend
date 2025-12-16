@@ -78,9 +78,114 @@ export const createBill = async (req, res) => {
 export const getBills = async (req, res) => {
   try {
     const filter = { admin: req.admin._id };
-    if (req.params.shopId) filter.shop = req.params.shopId;
-    const bills = await Bill.find(filter).sort({ createdAt: -1 });
-    res.json(bills);
+
+    const shopId = req.params.shopId || req.query.shopId;
+    if (shopId) filter.shop = shopId;
+
+    const { date } = req.query || {};
+    if (date) {
+      const parsed = new Date(date);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({ message: "Invalid date filter" });
+      }
+      const start = new Date(parsed);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 1);
+      filter.date = { $gte: start, $lt: end };
+    }
+
+    const isShopScoped = Boolean(req.params.shopId);
+
+    const bills = await Bill.find(filter)
+      .select(
+        "number date grandTotal remaining status subTotal discount shop items paymentType createdAt updatedAt"
+      )
+      .populate("shop", "name code contactPerson phone")
+      .sort({ date: -1, createdAt: -1 })
+      .lean();
+
+    if (!bills.length) {
+      return res.json([]);
+    }
+
+    const billIds = bills.map((bill) => bill._id);
+    const paymentTotals = await BillPayment.aggregate([
+      { $match: { billId: { $in: billIds } } },
+      { $group: { _id: "$billId", totalPaid: { $sum: "$amount" } } },
+    ]);
+
+    const paidMap = paymentTotals.reduce((acc, curr) => {
+      acc[curr._id.toString()] = curr.totalPaid || 0;
+      return acc;
+    }, {});
+
+    const enhanced = bills.map((bill) => {
+      const id = bill._id?.toString?.() || String(bill._id);
+      const paid = Number(paidMap[id] || 0);
+      const grand = Number(bill.grandTotal || 0);
+      const remaining = Math.max(0, Number((grand - paid).toFixed(2)));
+      let status = bill.status;
+      if (!status) {
+        status =
+          paid >= grand ? "paid" : paid > 0 ? "partially paid" : "unpaid";
+      }
+
+      return {
+        bill,
+        paid,
+        grand,
+        remaining,
+        status,
+      };
+    });
+
+    if (isShopScoped) {
+      const shopScopedResult = enhanced.map(
+        ({ bill, paid, remaining, status }) => ({
+          ...bill,
+          totalPaid: paid,
+          remaining,
+          status,
+        })
+      );
+      return res.json(shopScopedResult);
+    }
+
+    const result = enhanced.map(({ bill, paid, grand, remaining, status }) => {
+      const id = bill._id?.toString?.() || String(bill._id);
+      const shopDoc =
+        bill && bill.shop && typeof bill.shop === "object" ? bill.shop : null;
+
+      let resolvedShopId = "";
+      if (shopDoc && shopDoc._id) {
+        resolvedShopId = shopDoc._id.toString();
+      } else if (bill && bill.shop && typeof bill.shop !== "object") {
+        resolvedShopId = String(bill.shop);
+      }
+
+      const shopName = shopDoc ? shopDoc.name || "" : "";
+
+      return {
+        _id: id,
+        number: bill.number,
+        date: bill.date ? new Date(bill.date).toISOString() : null,
+        grandTotal: grand,
+        subTotal: Number(bill.subTotal || 0),
+        discount: Number(bill.discount || 0),
+        paymentType: bill.paymentType || null,
+        createdAt: bill.createdAt,
+        updatedAt: bill.updatedAt,
+        itemsCount: Array.isArray(bill.items) ? bill.items.length : 0,
+        totalPaid: paid,
+        remaining,
+        status,
+        shopName,
+        shopId: resolvedShopId,
+      };
+    });
+
+    res.json(result);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

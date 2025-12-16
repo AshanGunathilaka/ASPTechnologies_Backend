@@ -16,6 +16,7 @@ import paymentRoutes from "./routes/admin/paymentRoutes.js";
 import shopRoutes from "./routes/shop/shopRoutes.js";
 import billRoutes from "./routes/admin/billRoutes.js";
 import billPaymentRoutes from "./routes/admin/billPaymentRoutes.js";
+import { getBills } from "./controllers/admin/billController.js";
 
 // Other features (admin unless noted)
 import itemRoutes from "./routes/admin/itemRoutes.js";
@@ -72,6 +73,9 @@ app.use(
   protect,
   billPaymentRoutes
 );
+
+// Admin-wide bill listing
+app.get("/api/bills", protect, getBills);
 
 /* ---------------------- OTHER ROUTES ---------------------- */
 app.use("/api/items", protect, itemRoutes);
